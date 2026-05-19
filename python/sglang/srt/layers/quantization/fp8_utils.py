@@ -99,8 +99,24 @@ if _use_aiter:
     aiter_per1x128_quant = get_hip_quant(aiter.QuantType.per_1x128)
 
 
+_sgl_kernel_import_error = None
+
+
+def _require_sgl_kernel() -> None:
+    if _sgl_kernel_import_error is not None:
+        raise ImportError(
+            "sgl_kernel is required for this FP8 matmul path but failed to "
+            "import. Non-FP8 models can still run without this kernel."
+        ) from _sgl_kernel_import_error
+
+
 if _is_cuda:
-    from sgl_kernel import fp8_blockwise_scaled_mm, fp8_scaled_mm
+    try:
+        from sgl_kernel import fp8_blockwise_scaled_mm, fp8_scaled_mm
+    except ImportError as e:
+        _sgl_kernel_import_error = e
+        fp8_blockwise_scaled_mm = None
+        fp8_scaled_mm = None
 
     from sglang.srt.utils.patch_torch import register_fake_if_exists
 
@@ -634,6 +650,7 @@ def cutlass_w8a8_block_fp8_linear_with_fallback(
     q_input, x_scale = per_token_group_quant_fp8(
         input_2d, block_size[1], column_major_scales=True
     )
+    _require_sgl_kernel()
     output = fp8_blockwise_scaled_mm(
         q_input, weight.T, x_scale, weight_scale.T, out_dtype=input_2d.dtype
     )
@@ -1549,6 +1566,7 @@ def apply_fp8_linear(
                 qinput, weight, x_scale, weight_scale, input.dtype, bias
             )
         else:
+            _require_sgl_kernel()
             output = fp8_scaled_mm(
                 qinput,
                 weight,

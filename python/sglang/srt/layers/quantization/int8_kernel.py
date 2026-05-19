@@ -11,6 +11,7 @@ import triton.language as tl
 from sglang.srt.utils import get_device_name, is_cuda
 
 _is_cuda = is_cuda()
+_sgl_kernel_import_error = None
 if _is_cuda:
     # Temporary
     try:
@@ -18,11 +19,25 @@ if _is_cuda:
 
         enable_sgl_per_token_group_quant_8bit = True
     except ImportError:
-        from sgl_kernel import sgl_per_token_group_quant_int8
+        try:
+            from sgl_kernel import sgl_per_token_group_quant_int8
 
-        enable_sgl_per_token_group_quant_8bit = False
+            enable_sgl_per_token_group_quant_8bit = False
+        except ImportError as e:
+            _sgl_kernel_import_error = e
+            enable_sgl_per_token_group_quant_8bit = False
+            sgl_per_token_group_quant_8bit = None
+            sgl_per_token_group_quant_int8 = None
 
 logger = logging.getLogger(__name__)
+
+
+def _require_sgl_kernel() -> None:
+    if _sgl_kernel_import_error is not None:
+        raise ImportError(
+            "sgl_kernel is required for this INT8 quantization path but failed "
+            "to import. Non-INT8 models can still run without this kernel."
+        ) from _sgl_kernel_import_error
 
 
 @triton.jit
@@ -215,10 +230,12 @@ def sglang_per_token_group_quant_int8(
 
     # Temporary
     if enable_sgl_per_token_group_quant_8bit:
+        _require_sgl_kernel()
         sgl_per_token_group_quant_8bit(
             x, x_q, x_s, group_size, eps, int8_min, int8_max, enable_v2=enable_v2
         )
     else:
+        _require_sgl_kernel()
         assert not enable_v2
         sgl_per_token_group_quant_int8(x, x_q, x_s, group_size, eps, int8_min, int8_max)
 

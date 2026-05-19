@@ -53,23 +53,31 @@ _is_sm100_supported = is_sm100_supported()
 _is_sm120_supported = is_sm120_supported()
 _use_aiter = get_bool_env_var("SGLANG_USE_AITER") and _is_hip
 
+_sgl_kernel_import_error = None
+
 if _is_cuda or _is_musa:
-    from sgl_kernel import sgl_per_token_quant_fp8
+    try:
+        from sgl_kernel import sgl_per_token_quant_fp8
+
+        # Temporary
+        try:
+            from sgl_kernel import sgl_per_token_group_quant_8bit
+
+            enable_sgl_per_token_group_quant_8bit = True
+        except ImportError:
+            from sgl_kernel import sgl_per_token_group_quant_fp8
+
+            enable_sgl_per_token_group_quant_8bit = False
+    except ImportError as e:
+        _sgl_kernel_import_error = e
+        enable_sgl_per_token_group_quant_8bit = False
+        sgl_per_token_quant_fp8 = None
+        sgl_per_token_group_quant_8bit = None
+        sgl_per_token_group_quant_fp8 = None
 
     from sglang.jit_kernel.per_tensor_quant_fp8 import (
         per_tensor_quant_fp8 as sgl_per_tensor_quant_fp8,
     )
-
-    # Temporary
-    try:
-        from sgl_kernel import sgl_per_token_group_quant_8bit
-
-        enable_sgl_per_token_group_quant_8bit = True
-    except ImportError:
-        from sgl_kernel import sgl_per_token_group_quant_fp8
-
-        enable_sgl_per_token_group_quant_8bit = False
-
     from sglang.jit_kernel.per_token_group_quant_8bit import (
         per_token_group_quant_8bit as sgl_per_token_group_quant_8bit_jit,
     )
@@ -113,6 +121,14 @@ if _is_musa:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _require_sgl_kernel() -> None:
+    if _sgl_kernel_import_error is not None:
+        raise ImportError(
+            "sgl_kernel is required for this FP8 quantization path but failed "
+            "to import. Non-FP8 models can still run without this kernel."
+        ) from _sgl_kernel_import_error
 
 
 @lru_cache()
@@ -531,6 +547,7 @@ def sglang_per_token_group_quant_fp8(
     if x.shape[0] > 0:
         # Temporary
         if enable_sgl_per_token_group_quant_8bit:
+            _require_sgl_kernel()
             if enable_v2:
                 sgl_per_token_group_quant_8bit(
                     x,
@@ -557,6 +574,7 @@ def sglang_per_token_group_quant_fp8(
                     scale_ue8m0=scale_ue8m0,
                 )
         else:
+            _require_sgl_kernel()
             assert not enable_v2
             sgl_per_token_group_quant_fp8(
                 x, x_q, x_s, group_size, eps, fp8_min, fp8_max, scale_ue8m0
@@ -658,6 +676,7 @@ def sglang_per_token_quant_fp8(
     dtype: torch.dtype = fp8_dtype,
 ):
     assert x.is_contiguous(), "`x` is not contiguous"
+    _require_sgl_kernel()
 
     x_q = torch.empty_like(x, device=x.device, dtype=dtype)
     x_s = torch.empty(
@@ -1759,6 +1778,7 @@ else:
                 scale = torch.empty(
                     (shape[0], 1), device=input.device, dtype=torch.float32
                 )
+                _require_sgl_kernel()
                 sgl_per_token_quant_fp8(input, output, scale)
             else:
                 scale = torch.zeros(1, device=input.device, dtype=torch.float32)

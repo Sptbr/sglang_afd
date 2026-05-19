@@ -85,22 +85,19 @@ template <typename T, bool kUsePDL>
 struct ActivationKernel {
   static constexpr auto kVecSize = device::kMaxVecBytes / sizeof(T);
   static constexpr auto kBlockSize = 256u;
-
-  template <ActivationKind kAct, bool kFilterExpert>
-  static constexpr auto activation_kernel = act_and_mul_kernel<T, kAct, kUsePDL, kFilterExpert>;
+  using KernelPtr = void (*)(const ActivationParams);
 
   static_assert(device::kMaxVecBytes % sizeof(T) == 0, "unsupported data type");
 
   template <bool kFilterExpert>
-  static auto select_kernel(const std::string& type)
-      -> decltype(activation_kernel<ActivationKind::kSiLU, kFilterExpert>) {
+  static auto select_kernel(const std::string& type) -> KernelPtr {
     using namespace host;
     if (type == "silu") {
-      return activation_kernel<ActivationKind::kSiLU, kFilterExpert>;
+      return act_and_mul_kernel<T, ActivationKind::kSiLU, kUsePDL, kFilterExpert>;
     } else if (type == "gelu") {
-      return activation_kernel<ActivationKind::kGELU, kFilterExpert>;
+      return act_and_mul_kernel<T, ActivationKind::kGELU, kUsePDL, kFilterExpert>;
     } else if (type == "gelu_tanh") {
-      return activation_kernel<ActivationKind::kGELUTanh, kFilterExpert>;
+      return act_and_mul_kernel<T, ActivationKind::kGELUTanh, kUsePDL, kFilterExpert>;
     } else {
       Panic("unsupported activation type: ", type);
     }
@@ -143,7 +140,7 @@ struct ActivationKernel {
     const auto params = ActivationParams{
         .input = input.data_ptr(),
         .out = out.data_ptr(),
-        .hidden_dim = hidden_size,
+        .hidden_dim = static_cast<uint32_t>(hidden_size),
         .num_tokens = num_tokens,
         .expert_ids = expert_ids,
         .expert_step = expert_step,

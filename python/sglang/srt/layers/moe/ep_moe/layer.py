@@ -115,6 +115,11 @@ class DeepEPMoE(FusedMoE):
             and envs.SGLANG_DEEPEP_BF16_DISPATCH.get()
         ):
             self.deprecate_flag = True
+        elif (
+            deep_gemm_wrapper.ENABLE_JIT_DEEPGEMM
+            and get_moe_runner_backend().is_deep_gemm()
+        ):
+            self.deprecate_flag = True
         else:
             self.deprecate_flag = False
 
@@ -239,8 +244,17 @@ class DeepEPMoE(FusedMoE):
         elif DispatchOutputChecker.format_is_deepep_normal(dispatch_output):
             if self.use_w4afp8:
                 output = self.forward_cutlass_w4afp8(dispatch_output)
+            elif get_moe_runner_backend().is_deep_gemm():
+                return self.quant_method.apply(
+                    layer=self,
+                    dispatch_output=dispatch_output,
+                )
             else:
-                assert False, "forward_deepgemm_contiguous is deprecated"
+                raise RuntimeError(
+                    "DeepEP normal dispatch for BF16 experts requires "
+                    "--moe-runner-backend deep_gemm. The triton runner does not "
+                    "register a deepep_normal pre-permute path."
+                )
         elif DispatchOutputChecker.format_is_deepep_ll(dispatch_output):
             if (
                 get_moe_runner_backend().is_flashinfer_cutedsl()

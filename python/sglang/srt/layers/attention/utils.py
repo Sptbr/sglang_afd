@@ -10,7 +10,10 @@ FLASHMLA_CREATE_KV_BLOCK_SIZE_TRITON = tl.constexpr(_FLASHMLA_CREATE_KV_BLOCK_SI
 _is_cuda = is_cuda()
 
 if _is_cuda:
-    from sgl_kernel import concat_mla_absorb_q
+    try:
+        from sgl_kernel import concat_mla_absorb_q
+    except ImportError:
+        concat_mla_absorb_q = None
 
 from sglang.jit_kernel.utils import is_arch_support_pdl
 
@@ -471,7 +474,12 @@ def mla_quantize_and_rope_for_fp8(
 
 
 def concat_mla_absorb_q_general(q_nope, q_rope):
-    if _is_cuda and q_nope.shape[-1] == 512 and q_rope.shape[-1] == 64:
+    if (
+        _is_cuda
+        and concat_mla_absorb_q is not None
+        and q_nope.shape[-1] == 512
+        and q_rope.shape[-1] == 64
+    ):
         return concat_mla_absorb_q(q_nope, q_rope)
     else:
         return torch.cat([q_nope, q_rope], dim=-1)
